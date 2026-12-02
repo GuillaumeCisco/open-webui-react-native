@@ -1,0 +1,86 @@
+name: Android multi-photo preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+      EXPO_PUBLIC_APP_ENV: production
+      EXPO_PUBLIC_APP_ID: com.open.web.ui.multiphoto
+      EXPO_PUBLIC_APP_NAME: Open MobileUI Multi Photos
+      EXPO_PUBLIC_APP_SLUG: open-mobileui-multi-photos
+      EXPO_PUBLIC_APP_SCHEME: open-mobileui-multi-photos
+      SUPABASE_URL: https://preview-feedback.invalid
+      SUPABASE_PUBLISHABLE_KEY: preview-feedback-disabled
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Validate source
+        run: npm run lint
+      - name: Test multiple-photo selection
+        run: >-
+          npx jest --config apps/mobile/jest.config.ts --runInBand --runTestsByPath
+          libs/mobile/shared/data-access/image-picker-service/src/service.spec.ts
+          libs/mobile/chat/features/form-chat-input/src/lib/components/attachments-menu-sheet/component.spec.tsx
+      - name: Configure isolated test application
+        working-directory: apps/mobile
+        run: |
+          mv app.config.ts app.preview-base.ts
+          cat > app.config.ts <<'CONFIG'
+          import createConfig from './app.preview-base';
+
+          export default () => {
+            const config = createConfig();
+            delete config.owner;
+            return {
+              ...config,
+              updates: { enabled: false },
+              extra: {
+                ...config.extra,
+                eas: {},
+              },
+            };
+          };
+          CONFIG
+      - name: Generate Android project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --no-install
+      - name: Build ARM64 release APK
+        working-directory: apps/mobile/android
+        run: >-
+          ./gradlew assembleRelease --no-daemon
+          -PreactNativeArchitectures=arm64-v8a
+          -x lintVitalRelease
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
+      - name: Package APK and checksum
+        run: |
+          mkdir -p preview-artifact
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk preview-artifact/open-mobileui-multi-photos-arm64.apk
+          cd preview-artifact
+          sha256sum open-mobileui-multi-photos-arm64.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open-mobileui-multi-photos-arm64
+          path: preview-artifact/
+          retention-days: 14
