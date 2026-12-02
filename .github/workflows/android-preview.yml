@@ -46,26 +46,27 @@ jobs:
       - name: Configure isolated test application
         working-directory: apps/mobile
         run: |
-          mv app.config.ts app.preview-base.ts
-          cat > app.config.ts <<'CONFIG'
-          import createConfig from './app.preview-base';
-
+          python3 - <<'PY'
+          from pathlib import Path
+          config = Path('app.config.ts')
+          source = config.read_text()
+          assert source.count('export default createConfig;') == 1
+          source = source.replace('export default createConfig;', '''
           export default () => {
             const config = createConfig();
             delete config.owner;
             return {
               ...config,
               updates: { enabled: false },
-              extra: {
-                ...config.extra,
-                eas: {},
-              },
+              extra: { ...config.extra, eas: {} },
             };
           };
-          CONFIG
+          ''')
+          config.write_text(source)
+          PY
       - name: Generate Android project
         working-directory: apps/mobile
-        run: npx expo prebuild --platform android --non-interactive --no-install
+        run: CI=1 npx expo prebuild --platform android --no-install
       - name: Build ARM64 release APK
         working-directory: apps/mobile/android
         run: >-
